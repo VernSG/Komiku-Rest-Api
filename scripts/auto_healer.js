@@ -2,11 +2,25 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const axios = require('axios');
-const { fetchHtml, BASE_URL } = require('../controllers/scraperUtils');
+const { fetchHtml, BASE_URL, httpsAgent, requestHeaders } = require('../controllers/scraperUtils');
 
 const SUMOPOD_API_KEY = process.env.SUMOPOD_API_KEY;
 const SUMOPOD_BASE_URL = (process.env.SUMOPOD_BASE_URL || 'https://ai.sumopod.com/v1').replace(/\/+$/, '');
 const SUMOPOD_MODEL = process.env.SUMOPOD_MODEL || 'gpt-4o-mini';
+
+// Status HTTP dari upstream yang berarti runner diblok (Cloudflare WAF / rate limit),
+// bukan berarti scraper rusak. Perbaikan AI tidak akan menolong di kasus ini.
+const UPSTREAM_BLOCK_STATUSES = new Set([403, 429, 503]);
+const CLOUDFLARE_BODY_RE = /just a moment|attention required|cf-chl|challenge-platform|cf_chl_opt/i;
+// Error jaringan yang berarti upstream tidak bisa dijangkau sama sekali.
+const UPSTREAM_NETWORK_ERRORS = new Set([
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+]);
 
 const ROUTE_CONTROLLER_MAP = [
   { prefix: '/rekomendasi', file: 'controllers/rekomendasiController.js', targetUrl: BASE_URL },
@@ -61,6 +75,77 @@ function parseTestFailures(output) {
   }
 
   return failures;
+}
+
+/**
+ * Klasifikasikan error dari request ke upstream.
+ * Mengembalikan string alasan bila upstream memblokir / tidak terjangkau, atau null bila bukan.
+ */
+function classifyUpstreamError(err) {
+  if (!err) return null;
+  const status = err.response?.status;
+  if (status && UPSTREAM_BLOCK_STATUSES.has(status)) {
+    const headers = err.response.headers || {};
+    const body = typeof err.response.data === 'string' ? err.response.data : '';
+    const isCloudflare =
+      String(headers.server || '').toLowerCase().includes('cloudflare') ||
+      Boolean(headers['cf-mitigated']) ||
+      Boolean(headers['cf-ray']) ||
+      CLOUDFLARE_BODY_RE.test(body);
+    return `HTTP ${status}${isCloudflare ? ' (Cloudflare challenge/WAF)' : ''}`;
+  }
+  if (!status && err.code && UPSTREAM_NETWORK_ERRORS.has(err.code)) {
+    return `network error ${err.code}`;
+  }
+  return null;
+}
+
+/**
+ * Cek apakah upstream (komiku.org) bisa diakses dari runner ini.
+ * Mengembalikan { blocked: boolean, reason: string }.
+ */
+async function detectUpstreamBlock(url = BASE_URL) {
+  try {
+    await axios.get(url, {
+      httpsAgent,
+      headers: { ...requestHeaders, Referer: `${BASE_URL}/` },
+      timeout: 15000,
+    });
+    return { blocked: false, reason: '' };
+  } catch (err) {
+    const reason = classifyUpstreamError(err);
+    if (reason) return { blocked: true, reason };
+    // Error lain (mis. 404/500) bukan blokir runner: biarkan alur healer biasa menanganinya.
+    return { blocked: false, reason: err.message };
+  }
+}
+
+function reportUpstreamBlocked(reason) {
+  const message =
+    `Upstream ${BASE_URL} tidak bisa diakses dari runner ini (${reason}). ` +
+    'Kemungkinan IP runner GitHub Actions sedang diblok Cloudflare. ' +
+    'Health check & auto-heal dilewati; ini bukan kerusakan scraper.';
+
+  console.warn(`\n⚠️ ${message}`);
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    // Anotasi warning agar tetap terlihat di UI Actions tanpa membuat run gagal.
+    console.log(`::warning title=Upstream diblok (dilewati)::${message}`);
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    fs.appendFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      [
+        '## ⚠️ Health check dilewati: upstream diblok',
+        '',
+        `- **Target**: ${BASE_URL}`,
+        `- **Alasan**: ${reason}`,
+        '',
+        'Runner GitHub Actions tidak bisa mengakses situs upstream, jadi hasil test tidak bisa',
+        'membedakan scraper rusak dari blokir. Auto-heal tidak dijalankan.',
+        '',
+      ].join('\n')
+    );
+  }
 }
 
 async function callSumopodAI(prompt) {
@@ -120,6 +205,15 @@ async function main() {
   if (initialTest.stdout) {
     console.log(initialTest.stdout);
   }
+
+  // Bila upstream memblokir runner (mis. Cloudflare 403), semua test pasti gagal dan
+  // AI tidak punya HTML untuk dianalisis. Jangan gagalkan workflow karena hal ini.
+  console.log(`[Auto-Healer] Memeriksa akses ke upstream ${BASE_URL}...`);
+  const preflight = await detectUpstreamBlock();
+  if (preflight.blocked) {
+    reportUpstreamBlocked(preflight.reason);
+    process.exit(0);
+  }
   const failures = parseTestFailures(initialTest.stdout);
   console.log(`Ditemukan ${failures.length} kegagalan:`, failures.map((f) => `${f.name} (${f.path})`));
 
@@ -130,6 +224,8 @@ async function main() {
 
   const healedFiles = new Set();
   const summaryReports = [];
+  let snapshotAttempts = 0;
+  const snapshotBlockReasons = [];
 
   for (const failure of failures) {
     const matched = ROUTE_CONTROLLER_MAP.find((m) => failure.path.startsWith(m.prefix));
@@ -153,12 +249,15 @@ async function main() {
 
     // Fetch snapshot HTML terbaru
     let sampleHtml = '';
+    snapshotAttempts++;
     try {
       console.log(`[Healer] Mengambil snapshot HTML terbaru dari: ${matched.targetUrl}`);
       sampleHtml = await fetchHtml(matched.targetUrl, { timeout: 15000 });
-      sampleHtml = sampleHtml.slice(0, 45000); // Ambil 45KB pertama yang memuat struktur relevan
+      sampleHtml = String(sampleHtml).slice(0, 45000); // Ambil 45KB pertama yang memuat struktur relevan
     } catch (e) {
       console.error(`Gagal mengambil HTML snapshot: ${e.message}`);
+      const blockReason = classifyUpstreamError(e);
+      if (blockReason) snapshotBlockReasons.push(blockReason);
     }
 
     if (!sampleHtml || sampleHtml.length < 500) {
@@ -209,6 +308,12 @@ Requirements:
     } catch (err) {
       console.error(`[Healer] Gagal memperbaiki ${matched.file}: ${err.message}`);
     }
+  }
+
+  if (healedFiles.size === 0 && snapshotAttempts > 0 && snapshotBlockReasons.length === snapshotAttempts) {
+    // Preflight lolos tapi seluruh snapshot diblok (blokir terjadi di tengah run).
+    reportUpstreamBlocked(snapshotBlockReasons[0]);
+    process.exit(0);
   }
 
   if (healedFiles.size === 0) {
@@ -262,7 +367,11 @@ Requirements:
   }
 }
 
-main().catch((err) => {
-  console.error('Fatal error in auto_healer:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('Fatal error in auto_healer:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { classifyUpstreamError, detectUpstreamBlock, parseTestFailures };
