@@ -4,6 +4,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node test_runner.js",
+    "test:unit": "node --test tests/upstream.test.js",
     "dev": "nodemon index.js",
     "start": "node index.js"
   },

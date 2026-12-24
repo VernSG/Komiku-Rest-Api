@@ -10,6 +10,8 @@ const {
   getApiChapterLink,
   logEmptyParse,
   findHtmxUrl,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 console.log("Loading berwarna route for Express 5...");
@@ -131,6 +133,7 @@ const berwarnaController = {
         data,
       });
     } catch (error) {
+      if (isCloudflareBlock(error)) return sendUpstreamBlocked(res);
       console.error("Route /berwarna error:", error.message);
       res.status(500).json({
         status: false,
@@ -162,6 +165,7 @@ const berwarnaController = {
         data,
       });
     } catch (error) {
+      if (isCloudflareBlock(error)) return sendUpstreamBlocked(res);
       console.error("Route /berwarna/:page error:", error.message);
       res.status(500).json({
         status: false,

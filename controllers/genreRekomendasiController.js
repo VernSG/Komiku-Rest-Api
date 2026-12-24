@@ -7,6 +7,8 @@ const {
   normalizeText,
   getImageUrl,
   logEmptyParse,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 const genreRekomendasi = async (req, res) => {
@@ -87,6 +89,7 @@ const genreRekomendasi = async (req, res) => {
 
     res.json(genreRekomendasi);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Kesalahan pada GET /genre:", err.message);
     res.status(500).json({
       error: "Gagal mengambil genre rekomendasi dari server.",

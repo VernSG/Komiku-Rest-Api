@@ -4,6 +4,12 @@ const axios = require("axios");
 const BASE_URL = "https://komiku.org";
 const PLACEHOLDER_IMAGE_RE = /\/asset\/img\/lazy\.jpg/i;
 
+// Komiku menyajikan gambar chapter dari img.mangaku.top, selain domain komiku.
+const IMAGE_HOST_RE = /(^|\.)(komiku\.(org|to|id|me|co)|mangaku\.top)$/i;
+const IMAGE_PATH_RE = /^\/(?:wp-content\/)?uploads?\d*\//i;
+const CLOUDFLARE_BODY_RE =
+  /just a moment|attention required|cf-chl|challenge-platform|cf_chl_opt/i;
+
 const httpsAgent = new https.Agent({
   rejectUnauthorized: false,
   keepAlive: true,
@@ -65,6 +71,47 @@ async function fetchHtml(url, options = {}, retries = 2) {
   }
 }
 
+function isAllowedImageHost(hostname) {
+  return IMAGE_HOST_RE.test(hostname || "");
+}
+
+function isChapterImageUrl(url) {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return isAllowedImageHost(hostname) && IMAGE_PATH_RE.test(pathname);
+  } catch (error) {
+    return false;
+  }
+}
+
+/**
+ * Bedakan blokir Cloudflare dari error upstream biasa.
+ * Status 503 juga dapat berasal dari server asal, jadi 503 memerlukan tanda challenge.
+ */
+function isCloudflareBlock(err) {
+  const response = err?.response;
+  if (!response || ![403, 429, 503].includes(response.status)) return false;
+
+  const headers = response.headers || {};
+  if (headers["cf-mitigated"]) return true;
+  if (typeof response.data === "string" && CLOUDFLARE_BODY_RE.test(response.data)) {
+    return true;
+  }
+
+  return (
+    response.status !== 503 &&
+    String(headers.server || "").toLowerCase().includes("cloudflare")
+  );
+}
+
+function sendUpstreamBlocked(res) {
+  return res.status(503).json({
+    error: "Upstream Cloudflare Protection",
+    detail:
+      "Cloudflare di situs upstream (komiku.org) menolak permintaan dari server ini. Ini bukan kerusakan scraper. Coba lagi nanti.",
+  });
+}
+
 function normalizeText(value) {
   return (value || "").replace(/\s+/g, " ").trim();
 }
@@ -87,6 +134,11 @@ function getSrcsetUrl(srcset) {
   return firstCandidate || null;
 }
 
+// thumbnail.komiku.org tidak ada lagi di DNS. Komiku memakai thumbnail.komiku.to.
+function normalizeThumbnailHost(url) {
+  return url.replace(/thumbnail\.komiku\.org/gi, "thumbnail.komiku.to");
+}
+
 function getImageUrl($, imgElement) {
   if (!imgElement || !imgElement.length) return null;
 
@@ -100,7 +152,7 @@ function getImageUrl($, imgElement) {
   const absoluteUrl = getAbsoluteUrl(src);
   if (!absoluteUrl) return null;
 
-  return absoluteUrl.replace(/thumbnail\.komiku\.to/gi, "thumbnail.komiku.org");
+  return normalizeThumbnailHost(absoluteUrl);
 }
 
 function extractMangaSlug(url) {
@@ -181,9 +233,14 @@ module.exports = {
   requestHeaders,
   getAbsoluteUrl,
   fetchHtml,
+  isAllowedImageHost,
+  isChapterImageUrl,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
   normalizeText,
   cleanTitle,
   safeText,
+  normalizeThumbnailHost,
   getImageUrl,
   extractMangaSlug,
   extractChapterNumber,

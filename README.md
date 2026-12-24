@@ -76,6 +76,9 @@ Akses dokumentasi interaktif untuk mencoba langsung seluruh endpoint:
 |:---|:---|:---|
 | `GET` | `/image-proxy?url=:imageUrl` | Proxy gambar dari CDN Komiku |
 
+### Status `503`
+Endpoint memberi status `503` dengan `error: "Upstream Cloudflare Protection"` saat Cloudflare di komiku.org menolak IP server Anda. Hal ini sering terjadi pada IP datacenter, misalnya GitHub Actions. Scraper tidak rusak pada kondisi ini.
+
 ---
 
 ## Response Examples

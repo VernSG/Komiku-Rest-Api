@@ -3,7 +3,14 @@ const path = require("path");
 const axios = require("axios");
 const swaggerUi = require("swagger-ui-express");
 const swaggerJsDoc = require("swagger-jsdoc");
-const { requestHeaders, httpsAgent } = require("./controllers/scraperUtils");
+const {
+  requestHeaders,
+  httpsAgent,
+  isAllowedImageHost,
+  isCloudflareBlock,
+  normalizeThumbnailHost,
+  sendUpstreamBlocked,
+} = require("./controllers/scraperUtils");
 
 // Tambahkan penanganan error global
 process.on("uncaughtException", (err) => {
@@ -93,8 +100,8 @@ app.get("/image-proxy", async (req, res) => {
     if (!rawUrl) {
       return res.status(400).json({ error: "Parameter url tidak boleh kosong." });
     }
-    // thumbnail.komiku.to sering timeout/unreachable, redirect/ganti ke komiku.org
-    rawUrl = rawUrl.replace(/thumbnail\.komiku\.to/gi, "thumbnail.komiku.org");
+    // URL lama dengan thumbnail.komiku.org tetap didukung.
+    rawUrl = normalizeThumbnailHost(rawUrl);
 
     const imageUrl = new URL(rawUrl);
     const requestedReferer = req.query.referer
@@ -104,10 +111,8 @@ app.get("/image-proxy", async (req, res) => {
       requestedReferer.hostname === "komiku.org"
         ? requestedReferer.toString()
         : "https://komiku.org/";
-    const isAllowedHost =
-      /(^|\.)komiku\.(org|to|id|me|co)$/i.test(imageUrl.hostname);
 
-    if (!isAllowedHost) {
+    if (!isAllowedImageHost(imageUrl.hostname)) {
       return res.status(400).json({ error: "Domain gambar tidak diizinkan." });
     }
 
@@ -126,6 +131,7 @@ app.get("/image-proxy", async (req, res) => {
     res.setHeader("Cache-Control", "public, max-age=86400");
     upstream.data.pipe(res);
   } catch (error) {
+    if (isCloudflareBlock(error)) return sendUpstreamBlocked(res);
     console.error("Gagal proxy gambar:", error.message);
     res.status(502).json({ error: "Gagal mengambil gambar dari sumber." });
   }

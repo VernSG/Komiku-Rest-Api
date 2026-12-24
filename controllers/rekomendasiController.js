@@ -8,6 +8,8 @@ const {
   getImageUrl,
   extractMangaSlug,
   logEmptyParse,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 const getRekomendasi = async (req, res) => {
@@ -76,6 +78,7 @@ const getRekomendasi = async (req, res) => {
 
     res.json(rekomendasi);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Kesalahan pada GET /rekomendasi:", err.message);
     res.status(500).json({
       error: "Gagal mengambil komik rekomendasi dari server.",

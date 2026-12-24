@@ -9,6 +9,8 @@ const {
   extractMangaSlug,
   extractChapterNumber,
   logEmptyParse,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 function parseTypeFromText(...values) {
@@ -231,6 +233,7 @@ const getTerbaru = async (req, res) => {
 
     res.json(komikTerbaru);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Kesalahan pada GET /terbaru:", err);
     res.status(500).json({
       error: "Gagal mengambil daftar komik terbaru dari server.",
