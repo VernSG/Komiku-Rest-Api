@@ -5,6 +5,8 @@ const {
   normalizeText,
   extractMangaSlug,
   logEmptyParse,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 function extractGenreSlug(url) {
@@ -62,6 +64,7 @@ const getGenreAll = async (req, res) => {
 
     res.json(allGenres);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Kesalahan pada GET /genre-all:", err.message);
     res.status(500).json({
       error: "Gagal mengambil semua genre dari server.",

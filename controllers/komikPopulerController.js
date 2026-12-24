@@ -10,6 +10,8 @@ const {
   extractChapterNumber,
   getApiChapterLink,
   logEmptyParse,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 function parseType(...values) {
@@ -136,6 +138,7 @@ const komikPopuler = async (req, res) => {
       manhua: manhuaPopuler,
     });
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Error scraping semua komik populer:", err);
     res.status(500).json({
       error: "Gagal mengambil data komik populer",
@@ -151,6 +154,7 @@ const rekomendasiManga = async (req, res) => {
     ensureItems("GET /komik-populer/manga", data, mangaPopuler);
     res.json(mangaPopuler);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Error scraping manga populer:", err);
     res.status(500).json({
       error: "Gagal mengambil data manga populer",
@@ -166,6 +170,7 @@ const rekomendasiManhwa = async (req, res) => {
     ensureItems("GET /komik-populer/manhwa", data, manhwaPopuler);
     res.json(manhwaPopuler);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Error scraping manhwa populer:", err);
     res.status(500).json({
       error: "Gagal mengambil data manhwa populer",
@@ -181,6 +186,7 @@ const rekomendasiManhua = async (req, res) => {
     ensureItems("GET /komik-populer/manhua", data, manhuaPopuler);
     res.json(manhuaPopuler);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Error scraping manhua populer:", err);
     res.status(500).json({
       error: "Gagal mengambil data manhua populer",

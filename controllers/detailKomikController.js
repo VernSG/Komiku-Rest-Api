@@ -10,6 +10,8 @@ const {
   extractChapterNumber,
   extractChapterSlug,
   logEmptyParse,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 function getChapterApiLink(chapterLink) {
@@ -211,6 +213,7 @@ const getDetail = async (req, res) => {
 
     res.json(komikDetail);
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     if (err.response && err.response.status === 404) {
       return res.status(404).json({
         error: "Komik tidak ditemukan",

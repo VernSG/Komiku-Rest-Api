@@ -10,6 +10,8 @@ const {
   getApiChapterLink,
   logEmptyParse,
   findHtmxUrl,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 async function getFragmentHtml(pageUrl, selectorContext) {
@@ -122,6 +124,7 @@ const getPustaka = {
       const data = await scrapeMangaData(1);
       res.json(data);
     } catch (error) {
+      if (isCloudflareBlock(error)) return sendUpstreamBlocked(res);
       console.error("Error GET /pustaka:", error);
       res.status(500).json({ error: "Failed to fetch manga data" });
     }
@@ -133,6 +136,7 @@ const getPustaka = {
       const data = await scrapeMangaData(page);
       res.json(data);
     } catch (error) {
+      if (isCloudflareBlock(error)) return sendUpstreamBlocked(res);
       console.error("Error GET /pustaka/page:", error);
       res.status(500).json({ error: "Failed to fetch manga data" });
     }

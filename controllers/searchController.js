@@ -9,6 +9,8 @@ const {
   extractMangaSlug,
   logEmptyParse,
   findHtmxUrl,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 const getSearch = async (req, res) => {
@@ -71,6 +73,7 @@ const getSearch = async (req, res) => {
       data: hasil,
     });
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error("Error GET /search:", err);
     res.status(500).json({
       status: false,

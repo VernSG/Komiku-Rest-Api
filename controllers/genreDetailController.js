@@ -10,6 +10,8 @@ const {
   getApiChapterLink,
   logEmptyParse,
   findHtmxUrl,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 function parseMangaCard($, el) {
@@ -158,6 +160,7 @@ async function handleGenreRequest(req, res) {
       },
     });
   } catch (err) {
+    if (isCloudflareBlock(err)) return sendUpstreamBlocked(res);
     console.error(
       `Error on GET /genre/${req.params.slug}/${req.params.page || 1}:`,
       err.message

@@ -9,6 +9,9 @@ const {
   extractChapterNumber,
   extractChapterSlug,
   logEmptyParse,
+  isChapterImageUrl,
+  isCloudflareBlock,
+  sendUpstreamBlocked,
 } = require("./scraperUtils");
 
 function getMangaSlugCandidates(slug) {
@@ -136,6 +139,8 @@ async function fetchChapterHtml(slug, chapter) {
       return { data, chapterUrl: candidate.url, chapterValue: candidate.chapterValue };
     } catch (error) {
       lastError = error;
+      // Variasi URL lain juga akan diblokir, jadi jangan menambah request.
+      if (isCloudflareBlock(error)) throw error;
       if (!error.response || (error.response.status !== 404 && error.response.status !== 403)) throw error;
     }
   }
@@ -179,7 +184,7 @@ const getBacaChapter = async (req, res) => {
 
       if (
         src &&
-        /(?:[\w-]+\.)?komiku\.(?:org|to)\/(?:wp-content\/)?uploads?\d*\//i.test(src) &&
+        isChapterImageUrl(src) &&
         (!id || /^\d+$/.test(id))
       ) {
         images.push({
@@ -292,7 +297,7 @@ const getBacaChapter = async (req, res) => {
       });
     }
 
-    if (err.response && err.response.status === 403) {
+    if (isCloudflareBlock(err) || err.response?.status === 403) {
       // Periksa apakah komik dasarnya memang ada di Komiku
       const exists = await checkMangaExists(req.params?.slug);
       if (!exists) {
@@ -302,11 +307,7 @@ const getBacaChapter = async (req, res) => {
         });
       }
 
-      return res.status(503).json({
-        error: "Upstream Cloudflare Protection",
-        detail:
-          "Situs upstream (komiku.org) sedang mengaktifkan Cloudflare bot challenge untuk halaman chapter. Silakan sediakan CF_CLEARANCE cookie atau gunakan proxy.",
-      });
+      return sendUpstreamBlocked(res);
     }
 
     console.error("Error fetching chapter:", err);
